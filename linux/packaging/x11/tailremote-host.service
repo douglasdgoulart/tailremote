@@ -1,0 +1,17 @@
+[Unit]
+Description=TailRemote remote desktop host (X11: Linux Mint, Cinnamon, MATE, Xfce)
+Documentation=https://github.com/LewisOrton/tailremote
+After=network-online.target graphical-session.target pipewire.service
+
+[Service]
+Type=simple
+# The host opens the X display only when a viewer connects; it falls back to
+# DISPLAY=:0 and ~/.Xauthority when the user manager has no graphical env.
+ExecStart=/usr/bin/tailremote up
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

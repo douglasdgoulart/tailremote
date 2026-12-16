@@ -342,8 +342,23 @@ bool tr_omarchy_detect_ai_cli(char *out_name, size_t cap) {
     return true;
 }
 
+/* Clipboard helper for the panel's "Copy" actions: wl-copy on Wayland; on X11
+ * xclip or xsel (they fork a background owner, so the copy outlives us). */
+static const char *const *copy_tool_argv(void) {
+    static const char *const wl[] = {"wl-copy", "--type", "text/plain;charset=utf-8", NULL};
+    static const char *const xclip[] = {"xclip", "-selection", "clipboard", "-t", "UTF8_STRING", NULL};
+    static const char *const xsel[] = {"xsel", "--clipboard", "--input", NULL};
+    const char *wd = getenv("WAYLAND_DISPLAY");
+    if (wd && wd[0] && tr_proc_find_in_path("wl-copy")) return wl;
+    if (tr_proc_find_in_path("xclip")) return xclip;
+    if (tr_proc_find_in_path("xsel")) return xsel;
+    if (tr_proc_find_in_path("wl-copy")) return wl;
+    return NULL;
+}
+
 pid_t tr_omarchy_copy_text_spawn(const char *text) {
-    if (!text || !*text || !tr_proc_find_in_path("wl-copy")) return -1;
+    const char *const *tool = copy_tool_argv();
+    if (!text || !*text || !tool) return -1;
 
     int mfd = memfd_create("tr-clip", MFD_CLOEXEC);
     if (mfd < 0) return -1;
@@ -385,8 +400,7 @@ pid_t tr_omarchy_copy_text_spawn(const char *text) {
         }
         tr_proc_close_fds_from(3);
 
-        char *argv[] = { "wl-copy", "--type", "text/plain;charset=utf-8", NULL };
-        execvp(argv[0], argv);
+        execvp(tool[0], (char *const *)tool);
         _exit(127);
     }
 

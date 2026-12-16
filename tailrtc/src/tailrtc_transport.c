@@ -1,3 +1,5 @@
+#include <stdlib.h>
+#include <stdio.h>
 #include "tailrtc_internal.h"
 
 #include <errno.h>
@@ -232,8 +234,12 @@ void tailrtc_fire_request_keyframe(tailrtc_t *rtc)
     }
 }
 
-static void notify_disconnected_once(tailrtc_t *rtc)
+#define notify_disconnected_once(rtc) notify_disconnected_once_why((rtc), __func__, __LINE__)
+static void notify_disconnected_once_why(tailrtc_t *rtc, const char *why, int code)
 {
+    if (getenv("TAILRTC_DEBUG")) {
+        fprintf(stderr, "[tailrtc] disconnect: %s (%d)\n", why, code);
+    }
     atomic_store_explicit(&rtc->connected, 0, memory_order_release);
     atomic_store_explicit(&rtc->dtls_connected, 0, memory_order_release);
     atomic_store_explicit(&rtc->dtls_failed, 1, memory_order_release);

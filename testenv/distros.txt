@@ -1,0 +1,7 @@
+# name          context         base image (debian-family only)
+mint22          debian-family   linuxmintd/mint22.2-amd64
+mint21          debian-family   linuxmintd/mint21.3-amd64
+lmde6           debian-family   linuxmintd/lmde6-amd64
+ubuntu24        debian-family   ubuntu:24.04
+debian13        debian-family   debian:trixie
+fedora          fedora          -

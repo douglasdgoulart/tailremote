@@ -1,3 +1,7 @@
+#ifdef TAILREMOTE_BACKEND_X11
+#include "x11/tr_x11.h"
+#include <X11/Xlib.h>
+#endif
 #include "tr_capture.h"
 #include "tr_encoder.h"
 #include "host/tr_host.h"
@@ -17,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -60,6 +65,31 @@ static void resolve_default_web_dir(char *out, size_t cap) {
 }
 
 static void print_help(void) {
+#ifdef TAILREMOTE_BACKEND_X11
+    printf(
+        "TailRemote %s (Linux / X11 host: Linux Mint, Cinnamon, MATE, Xfce, any Xorg session)\n\n"
+        "Usage:\n"
+        "  tailremote                  Open the Hub window (or 'up' when there is no display)\n"
+        "  tailremote panel [options]  Open the Hub window\n"
+        "  tailremote up [options]     Start the TailRemote host server\n"
+        "  tailremote status           Show Tailscale, display, encoder and X11 status\n"
+        "  tailremote --version, -v    Print version\n"
+        "  tailremote --help, -h       Show this help\n\n"
+        "Options for 'panel':\n"
+        "  --port <N>                  Local host HTTP port to query (default: 7442)\n"
+        "  --render-preview <out.png>  Render headless 2x HiDPI PNG screenshot and exit\n"
+        "  --scale <1..4>              Scale factor for --render-preview (default: 2)\n\n"
+        "Options for 'up':\n"
+        "  --port <N>                  Local HTTP listen port (default: 7442)\n"
+        "  --https-port <N>            Tailscale Serve HTTPS port (default: 7443)\n"
+        "  --web-dir <DIR>             Path to web/ static assets\n"
+        "  --direct                    Direct Network mode (0.0.0.0 + session token auth)\n"
+        "  --token <TOKEN>             Custom token for --direct mode\n"
+        "  --no-serve                  Do not run 'tailscale serve --bg'\n"
+        "  --allow-local               Allow WebRTC offers from 127.0.0.1 (testing)\n",
+        TAILREMOTE_VERSION);
+    return;
+#endif
     printf(
         "TailRemote %s (Linux / Omarchy native host)\n\n"
         "Usage:\n"
@@ -185,7 +215,7 @@ static tr_jv_t *query_local_status(uint16_t port, status_query_err_t *err_out) {
     return NULL;
 }
 
-static bool has_executable_in_path(const char *name) {
+__attribute__((unused)) static bool has_executable_in_path(const char *name) {
     const char *path = getenv("PATH");
     if (!path || !path[0]) return false;
     const char *p = path;
@@ -241,7 +271,40 @@ static bool probe_gbm_available(void) {
     return true;
 }
 
+/* "Peers:" section, same shape as the macOS / Windows CLI: online desktop
+ * peers on the tailnet and whether traffic to them is direct or relayed. */
+static void print_tailnet_peers(void) {
+    tr_ts_status_t *ts = (tr_ts_status_t *)calloc(1, sizeof(*ts));
+    if (!ts) return;
+    if (tr_tailscale_query(ts, TR_TS_DEFAULT_HTTPS_PORT) != 0 || !ts->available) {
+        printf("Peers:      unavailable (%s)\n", ts->error[0] ? ts->error : "Tailscale not running");
+        free(ts);
+        return;
+    }
+    size_t shown = 0;
+    for (size_t i = 0; i < ts->peer_count; ++i) {
+        const tr_ts_peer_t *p = &ts->peers[i];
+        bool desktop = strcasecmp(p->os, "linux") == 0 || strcasecmp(p->os, "windows") == 0 ||
+                       strcasecmp(p->os, "macOS") == 0;
+        if (!p->online || !desktop) continue;
+        if (shown++ == 0) printf("Peers:\n");
+        const char *name = p->hostname[0] ? p->hostname : p->dns;
+        if (p->cur_addr[0]) {
+            printf("  - %s (%s, online, direct)\n", name, p->os);
+        } else {
+            printf("  - %s (%s, online, relay:%s)\n", name, p->os, p->relay[0] ? p->relay : "?");
+        }
+    }
+    if (shown == 0) printf("Peers:      none\n");
+    free(ts);
+}
+
 static void print_local_diagnostics(void) {
+#ifdef TAILREMOTE_BACKEND_X11
+    tr_x11_print_env_diagnostics();
+    if (0)
+#endif
+    {
     const char *sess_type = getenv("XDG_SESSION_TYPE");
     const char *desktop = getenv("XDG_CURRENT_DESKTOP");
     const char *wl_dpy = getenv("WAYLAND_DISPLAY");
@@ -251,6 +314,7 @@ static void print_local_diagnostics(void) {
            (desktop && desktop[0]) ? desktop : "unset",
            (wl_dpy && wl_dpy[0]) ? wl_dpy : "unset",
            (hypr_sig && hypr_sig[0]) ? "yes" : "no");
+    }
 
     const char *render_state = "none";
     struct stat st;
@@ -275,9 +339,13 @@ static void print_local_diagnostics(void) {
     }
 
     const char *pw_state = probe_pipewire_state();
+#ifdef TAILREMOTE_BACKEND_X11
+    printf("Subsystems: pipewire=%s, clipboard=x11-builtin\n", pw_state);
+#else
     bool has_wl_clip = has_executable_in_path("wl-copy") && has_executable_in_path("wl-paste");
     printf("Subsystems: pipewire=%s, wl-clipboard=%s\n",
            pw_state, has_wl_clip ? "ok" : "missing");
+#endif
     printf("Logs:       journalctl --user -u tailremote-host.service -n 50 --no-pager\n");
 }
 
@@ -339,6 +407,10 @@ static bool detect_hyprland(void) {
 }
 
 static const char *detect_platform_tag(const tr_jv_t *status_root) {
+#ifdef TAILREMOTE_BACKEND_X11
+    (void)status_root;
+    return "linux/x11";
+#endif
     if (status_root != NULL) {
         if (tr_jv_is_obj(tr_jv_get(status_root, "omarchy"))) {
             return "linux/omarchy";
@@ -515,6 +587,8 @@ static int cmd_status(int argc, char **argv) {
         printf("NetworkError: %s\n", net_err);
     }
 
+    print_tailnet_peers();
+
     print_local_diagnostics();
 
     if (any_relayed) {
@@ -686,6 +760,14 @@ static int cmd_panel(int argc, char **argv) {
 
 int main(int argc, char **argv) {
     if (argc < 2) {
+#ifdef TAILREMOTE_BACKEND_X11
+        Display *probe = tr_x11_open_display();
+        if (probe) {
+            XCloseDisplay(probe);
+            return cmd_panel(0, NULL);
+        }
+        return cmd_up(0, NULL);
+#endif
         const char *wl = getenv("WAYLAND_DISPLAY");
         if (wl && wl[0] != '\0') {
             return cmd_panel(0, NULL);

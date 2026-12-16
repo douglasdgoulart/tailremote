@@ -48,6 +48,8 @@ void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down);
 void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy);
 void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods);
 void tr_input_release_all(tr_input_t *in);
+/* Type UTF-8 text independently of the host keyboard layout (soft keyboards, IME). */
+void tr_input_text(tr_input_t *in, const char *utf8);
 
 /* Keep Hyprland / hypridle awake while a viewer session is active. */
 void tr_input_set_idle_inhibit(tr_input_t *in, bool active);

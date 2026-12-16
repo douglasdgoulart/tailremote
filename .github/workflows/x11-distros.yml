@@ -1,0 +1,31 @@
+name: x11-distros
+
+# Build + test the X11 host on every distro in testenv/distros.txt, one job
+# per distro in parallel (same containers as `testenv/run-all.sh` locally).
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1" # weekly: catch distro updates that break the build
+
+jobs:
+  distro:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [mint22, mint21, lmde6, ubuntu24, debian13, fedora]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, test, package and install-test in ${{ matrix.distro }}
+        run: testenv/run.sh ${{ matrix.distro }}
+      - name: Result
+        if: always()
+        run: |
+          cat testenv/out/${{ matrix.distro }}/result
+          test "$(cat testenv/out/${{ matrix.distro }}/result)" = PASS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: testenv-${{ matrix.distro }}
+          path: testenv/out/${{ matrix.distro }}

@@ -176,15 +176,23 @@ static tr_jv_t *read_settings_doc(void) {
     return root;
 }
 
+/* X11 port: Direct Network (LAN / VPN / Tailscale IP + token) is on until the
+ * user turns it off; their saved choice always wins. Upstream: off. */
+#ifdef TAILREMOTE_BACKEND_X11
+#define TR_DIRECT_DEFAULT_ENABLED true
+#else
+#define TR_DIRECT_DEFAULT_ENABLED false
+#endif
+
 static void parse_direct_from_doc(const tr_jv_t *root, tr_direct_settings_t *out) {
     memset(out, 0, sizeof(*out));
-    out->enabled = false;
+    out->enabled = TR_DIRECT_DEFAULT_ENABLED;
     out->port = TR_DIRECT_DEFAULT_PORT;
     if (!root) return;
 
     const tr_jv_t *dn = tr_jv_get(root, "directNetwork");
     if (!tr_jv_is_obj(dn)) return;
-    out->enabled = tr_jv_bool(tr_jv_get(dn, "enabled"), false);
+    out->enabled = tr_jv_bool(tr_jv_get(dn, "enabled"), TR_DIRECT_DEFAULT_ENABLED);
     uint16_t p = TR_DIRECT_DEFAULT_PORT;
     if (tr_settings_parse_direct_port_jv(tr_jv_get(dn, "port"), 0, &p)) {
         out->port = p;
@@ -196,9 +204,9 @@ static void parse_direct_from_doc(const tr_jv_t *root, tr_direct_settings_t *out
 }
 
 static bool parse_share_tab_from_doc(const tr_jv_t *root) {
-    if (!root) return false;
-    const char *tab = tr_jv_str(tr_jv_get(root, "shareTab"), NULL);
-    return (tab && strcmp(tab, "direct") == 0);
+    const char *tab = root ? tr_jv_str(tr_jv_get(root, "shareTab"), NULL) : NULL;
+    if (!tab) return TR_DIRECT_DEFAULT_ENABLED; /* Hub opens on the Direct tab by default */
+    return strcmp(tab, "direct") == 0;
 }
 
 static bool write_settings_state_locked(const char *path,

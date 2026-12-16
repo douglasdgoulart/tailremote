@@ -248,6 +248,9 @@ def launch_chrome(chrome_path: str, profile_dir: Path, headed: bool) -> tuple[su
         "--ignore-certificate-errors",
         "--disable-background-timer-throttling",
         "--window-size=1280,900",
+        # Containers (testenv/) have no user namespaces for Chrome's sandbox.
+        *(["--no-sandbox", "--disable-dev-shm-usage"]
+          if os.environ.get("TR_CHROME_NO_SANDBOX") == "1" else []),
         "about:blank",
     ]
     proc = subprocess.Popen(
@@ -409,7 +412,12 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
         results.append(CheckResult("2. Video WebRTC", c2_ok, c2_detail))
 
         # ---- Check 3: Audio 440Hz E2E ----
-        results.append(run_audio_smoke(cdp, session_id, args, temp_wav))
+        if getattr(args, "skip_audio", False):
+            results.append(CheckResult("3. Audio 440Hz E2E", True,
+                                       "skipped (--skip-audio: host has no audio server)",
+                                       skipped=True, status_label="SKIP"))
+        else:
+            results.append(run_audio_smoke(cdp, session_id, args, temp_wav))
 
         # ---- Check 4: Binary Input ----
         dc_deadline = time.monotonic() + 8.0
@@ -584,6 +592,7 @@ def print_summary(url: str, results: list[CheckResult], elapsed_s: float, expect
 def main() -> int:
     parser = argparse.ArgumentParser(description="TailRemote pre-release E2E smoke gate")
     parser.add_argument("--url", required=True, help="Viewer URL (e.g. http://127.0.0.1:17581 or https://<host>.ts.net:7443)")
+    parser.add_argument("--skip-audio", action="store_true", help="Skip Check 3 entirely (host has no audio server, e.g. a test container)")
     parser.add_argument("--skip-audio-tone", action="store_true", help="Skip playing the 440Hz tone (e.g. remote host without audio playback)")
     parser.add_argument("--clipboard", action="store_true", help="Run optional Check 6 (/api/clipboard roundtrip and preservation; mutates host clipboard)")
     parser.add_argument("--tone-cmd", default=None, help="Custom shell command to play a 440Hz tone on the host (e.g. over SSH)")

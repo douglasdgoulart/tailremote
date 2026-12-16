@@ -716,3 +716,9 @@ void tr_input_set_idle_inhibit(tr_input_t *in, bool active) {
     }
     pthread_mutex_unlock(&in->lock);
 }
+
+void tr_input_text(tr_input_t *in, const char *utf8) {
+    /* Not implemented on the Wayland backend (upstream also drops "text"). */
+    (void)in;
+    (void)utf8;
+}

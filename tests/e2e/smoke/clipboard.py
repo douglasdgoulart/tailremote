@@ -23,6 +23,80 @@ _SMOKE_PNG_B64 = (
 )
 
 
+# ---- X11 (xclip) -----------------------------------------------------------
+# X11 owners advertise aliases and meta targets next to the real formats.
+_X11_META = {"TARGETS", "TIMESTAMP", "MULTIPLE", "SAVE_TARGETS", "STRING", "TEXT", "UTF8_STRING",
+             "COMPOUND_TEXT", "x-special/gnome-copied-files", "text/plain", "text/plain;charset=utf-8",
+             "text/html", "image/png", "text/uri-list"}
+
+
+def _is_x11_session() -> bool:
+    return not os.environ.get("WAYLAND_DISPLAY") and bool(os.environ.get("DISPLAY")) and bool(shutil.which("xclip"))
+
+
+def _xclip_out(target: str) -> bytes | None:
+    p = subprocess.run(["xclip", "-selection", "clipboard", "-o", "-t", target], capture_output=True, timeout=3.0)
+    return p.stdout if p.returncode == 0 else None
+
+
+def _read_x11_clipboard() -> dict[str, Any] | None:
+    raw = _xclip_out("TARGETS")
+    empty = {"empty": True, "text": None, "html": None, "png_b64": None, "files": [], "unsupported_formats": []}
+    if raw is None:
+        return empty  # no owner
+    types = [t.strip() for t in raw.decode("utf-8", "replace").splitlines() if t.strip()]
+    if not types:
+        return empty
+    unsupported = [t for t in types if t not in _X11_META]
+    text_val = html_val = png_b64 = uri_list_raw = None
+    files: list[str] = []
+    if "text/uri-list" in types:
+        b = _xclip_out("text/uri-list")
+        if b is None:
+            return None
+        uri_list_raw = b.decode("utf-8", "replace")
+        files = [urllib.parse.unquote(urllib.parse.urlparse(l).path) for l in uri_list_raw.splitlines() if l.startswith("file://")]
+    elif "UTF8_STRING" in types or "text/plain;charset=utf-8" in types:
+        b = _xclip_out("UTF8_STRING" if "UTF8_STRING" in types else "text/plain;charset=utf-8")
+        if b is None:
+            return None
+        text_val = b.decode("utf-8", "replace")
+    if "text/html" in types:
+        b = _xclip_out("text/html")
+        if b is None:
+            return None
+        html_val = b.decode("utf-8", "replace")
+    if "image/png" in types:
+        b = _xclip_out("image/png")
+        if not b:
+            return None
+        png_b64 = base64.b64encode(b).decode("ascii")
+    present = [x for x in (uri_list_raw, png_b64, html_val, text_val) if x is not None]
+    if len(present) > 1:
+        unsupported.append("multi-format")
+    return {"empty": False, "text": text_val, "html": html_val, "png_b64": png_b64,
+            "uri_list_raw": uri_list_raw, "files": files, "unsupported_formats": unsupported}
+
+
+def _write_x11_clipboard(snap: dict[str, Any]) -> bool:
+    def put(target: str, data: bytes) -> bool:
+        # xclip forks a background owner; its stdout must not hold our pipe open.
+        p = subprocess.run(["xclip", "-selection", "clipboard", "-t", target, "-i"], input=data,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3.0)
+        return p.returncode == 0
+    if snap.get("empty"):
+        return put("UTF8_STRING", b"")
+    if snap.get("uri_list_raw") is not None:
+        return put("text/uri-list", snap["uri_list_raw"].encode("utf-8"))
+    if snap.get("png_b64") is not None:
+        return put("image/png", base64.b64decode(snap["png_b64"]))
+    if snap.get("html") is not None:
+        return put("text/html", snap["html"].encode("utf-8"))
+    if snap.get("text") is not None:
+        return put("UTF8_STRING", snap["text"].encode("utf-8"))
+    return False
+
+
 def _read_local_os_clipboard() -> dict[str, Any] | None:
     """Read native OS clipboard formats (text, html, png, file paths) on local hosts."""
     system = platform.system()
@@ -109,6 +183,8 @@ def _read_local_os_clipboard() -> dict[str, Any] | None:
             if proc.returncode == 0 and proc.stdout.strip():
                 return json.loads(proc.stdout.strip())
         else:
+            if _is_x11_session():
+                return _read_x11_clipboard()
             if not shutil.which("wl-paste"):
                 return None
             types_proc = subprocess.run(["wl-paste", "--list-types"], capture_output=True, text=True, timeout=3.0)
@@ -251,6 +327,8 @@ def _restore_local_os_clipboard(snap: dict[str, Any] | None) -> bool:
             )
             return proc.returncode == 0
         else:
+            if _is_x11_session():
+                return _write_x11_clipboard(snap)
             if not shutil.which("wl-copy"):
                 return False
             if snap.get("empty"):

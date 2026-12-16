@@ -76,8 +76,14 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_bool(&jb, "launchAtLogin", false);
     tr_jb_kv_bool(&jb, "remoteUnlock", false);
     tr_jb_kv_bool(&jb, "displayModes", true);
+#ifdef TAILREMOTE_BACKEND_X11
+    /* X11 sessions cannot create compositor-backed virtual outputs. */
+    tr_jb_kv_bool(&jb, "virtualDisplays", false);
+    tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", false);
+#else
     tr_jb_kv_bool(&jb, "virtualDisplays", true);
     tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", true);
+#endif
 
     tr_jb_kv_arr_begin(&jb, "sessions");
     for (int i = 0; i < TR_MAX_SESSIONS; ++i) {

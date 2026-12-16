@@ -176,6 +176,7 @@ typedef struct {
 } tr_wl_panel_t;
 
 void tr_panel_start_peer_probe_async(tr_wl_panel_t *p);
+void tr_panel_tick(tr_wl_panel_t *p, int64_t now, bool *any_active_timer, bool *any_clip_pending);
 void tr_panel_poll_peer_probe_result(tr_wl_panel_t *p);
 
 bool tr_panel_gfx_load(tr_gfx_t *g);

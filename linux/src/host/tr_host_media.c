@@ -188,6 +188,12 @@ static void on_rtc_datachannel_open(void *userdata, const char *label) {
     }
 }
 
+static bool input_debug(void) {
+    static int v = -1;
+    if (v < 0) v = getenv("TR_INPUT_DEBUG") ? 1 : 0;
+    return v == 1;
+}
+
 static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
     tr_jv_t *root = tr_json_parse(data, len);
     if (!tr_jv_is_obj(root)) {
@@ -196,6 +202,13 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
     }
     tr_input_t *in = s->input ? s->input : (s->host ? s->host->input : NULL);
     const char *type = tr_jv_str(tr_jv_get(root, "type"), "");
+    if (input_debug() && strcmp(type, "pointer") != 0 && strcmp(type, "wheel") != 0) {
+        /* Never log typed content: only the event type, key code and text length. */
+        const char *code = tr_jv_str(tr_jv_get(root, "code"), "");
+        size_t tlen = strlen(tr_jv_str(tr_jv_get(root, "text"), ""));
+        fprintf(stderr, "[input] json type=%s%s%s text_bytes=%zu input=%s\n", type,
+                code[0] ? " code=" : "", code, tlen, in ? "yes" : "NO");
+    }
     if (strcmp(type, "pointer") == 0 && in) {
         const char *action = tr_jv_str(tr_jv_get(root, "action"), "");
         double x = tr_jv_num(tr_jv_get(root, "x"), 0.5);
@@ -220,6 +233,10 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         if (code[0]) {
             tr_input_key(in, code, strcmp(action, "down") == 0, mods);
         }
+    } else if (strcmp(type, "text") == 0 && in) {
+        /* Soft keyboards / IME (web/input-touch.js) send composed text. */
+        const char *text = tr_jv_str(tr_jv_get(root, "text"), "");
+        if (text[0]) tr_input_text(in, text);
     }
     tr_json_free(root);
 }
@@ -266,6 +283,9 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
         float dy = read_le_f32(data + 11);
         tr_input_mouse_wheel(in, (double)dx, (double)dy);
         return;
+    }
+    if (input_debug() && (op == 0x05 || op == 0x06)) {
+        fprintf(stderr, "[input] bin key %s len=%zu input=%s\n", op == 0x05 ? "down" : "up", len, in ? "yes" : "NO");
     }
     if ((op == 0x05 || op == 0x06) && len >= 5 && in) {
         /* BIN_KEY_DOWN / UP: [0]=5/6, [1]=mods, [2]=repeat, [3]=code_len, [4..]=code */

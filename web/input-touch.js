@@ -335,7 +335,25 @@ export function installTouchInput({
   const spacer = '\u200b';
   let compositionTimer = 0;
   let compositionCancelled = false;
+  // Text already typed on the host for the word the soft keyboard is still
+  // composing (Gboard & co. compose every word). Streaming the composition as
+  // it changes -- Backspace for what changed, then the new tail -- makes keys
+  // appear as they are typed instead of a whole word at a time, and keeps
+  // autocorrect edits exact.
+  let liveSent = '';
+  function streamComposition() {
+    const value = softKeyboard.value.replace(/^\u200b/, '');
+    const sent = [...liveSent];
+    const next = [...value];
+    let common = 0;
+    while (common < sent.length && common < next.length && sent[common] === next[common]) common++;
+    for (let i = sent.length; i > common; i--) keyTap('Backspace');
+    const tail = next.slice(common).join('');
+    if (tail) send({ type: 'text', text: tail });
+    liveSent = value;
+  }
   function resetField() {
+    liveSent = '';
     softKeyboard.value = spacer;
     if (typeof softKeyboard.setSelectionRange === 'function') {
       softKeyboard.setSelectionRange(1, 1);
@@ -350,6 +368,12 @@ export function installTouchInput({
     if (softKeyboard) resetField();
   }
   function flushText() {
+    if (liveSent) {
+      // The composed word was already streamed: send only the final difference.
+      streamComposition();
+      resetField();
+      return;
+    }
     const value = softKeyboard.value.replace(/^\u200b/, '');
     if (value) {
       if (latched.size && /^[a-z\d]$/i.test(value)) {
@@ -409,8 +433,15 @@ export function installTouchInput({
   softKeyboard.addEventListener('compositionstart', () => {
     compositionCancelled = false;
   });
+  // CJK / Hangul / kana IMEs compose phonetic text (e.g. Zhuyin) that is not
+  // the final text: those keep the upstream behaviour of committing on
+  // compositionend. Latin soft keyboards compose the real characters.
+  const phoneticComposition = /[\u2E80-\u9FFF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFF00-\uFFEF\u1100-\u11FF\u3130-\u318F]/;
   softKeyboard.addEventListener('input', (event) => {
-    if (event.isComposing) return;
+    if (event.isComposing) {
+      if (!compositionCancelled && !phoneticComposition.test(softKeyboard.value)) streamComposition();
+      return;
+    }
     if (compositionCancelled) {
       if (event.inputType === 'insertFromComposition' || event.inputType === 'insertCompositionText') {
         resetField();

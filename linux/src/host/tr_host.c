@@ -533,6 +533,13 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
             free(host);
             return NULL;
         }
+        /* Direct is on by default (X11 port): persist the first token so the
+         * LAN / Tailscale-IP link stays the same across restarts. */
+        if (!cfg->direct_mode && host->direct_want_enabled) {
+            tr_direct_settings_t keep = { .enabled = true, .port = host->direct_port };
+            snprintf(keep.token, sizeof(keep.token), "%s", host->direct_token);
+            (void)tr_settings_save_direct(&keep);
+        }
     }
 
     pthread_mutex_init(&host->mu, NULL);

@@ -7,3 +7,6 @@ macos/dist/
 __pycache__/
 dist/
 tailrtc/.deps/
+
+# local CMake build of the Linux host
+linux/build/

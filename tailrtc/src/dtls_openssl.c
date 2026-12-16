@@ -1,3 +1,4 @@
+#include <openssl/err.h>
 #include "tailrtc_internal.h"
 
 #include <ctype.h>
@@ -425,12 +426,17 @@ static int dtls_step_handshake(tailrtc_dtls_t *dtls, tailrtc_srtp_keys_t *out_ke
             return 0;
         }
         dtls->failed = 1;
+        if (getenv("TAILRTC_DEBUG")) {
+            fprintf(stderr, "[tailrtc] DTLS handshake failed: SSL_get_error=%d\n", err);
+            ERR_print_errors_fp(stderr);
+        }
         return -2;
     }
 
     X509 *peer_cert = SSL_get1_peer_certificate(dtls->ssl);
     if (!peer_cert) {
         dtls->failed = 1;
+        if (getenv("TAILRTC_DEBUG")) fprintf(stderr, "[tailrtc] DTLS: no peer certificate\n");
         return -3;
     }
     uint8_t actual_digest[32];
@@ -444,6 +450,7 @@ static int dtls_step_handshake(tailrtc_dtls_t *dtls, tailrtc_srtp_keys_t *out_ke
         tailrtc_zeroize(actual_digest, sizeof(actual_digest));
         tailrtc_zeroize(expected_digest, sizeof(expected_digest));
         dtls->failed = 1;
+        if (getenv("TAILRTC_DEBUG")) fprintf(stderr, "[tailrtc] DTLS: fingerprint mismatch\n");
         return -4;
     }
     tailrtc_zeroize(actual_digest, sizeof(actual_digest));
@@ -452,6 +459,7 @@ static int dtls_step_handshake(tailrtc_dtls_t *dtls, tailrtc_srtp_keys_t *out_ke
     SRTP_PROTECTION_PROFILE *srtp_prof = SSL_get_selected_srtp_profile(dtls->ssl);
     if (!srtp_prof || srtp_prof->id != SRTP_AES128_CM_SHA1_80) {
         dtls->failed = 1;
+        if (getenv("TAILRTC_DEBUG")) fprintf(stderr, "[tailrtc] DTLS: SRTP profile not negotiated\n");
         return -5;
     }
 
@@ -461,6 +469,7 @@ static int dtls_step_handshake(tailrtc_dtls_t *dtls, tailrtc_srtp_keys_t *out_ke
                                    NULL, 0u, 0) != 1) {
         tailrtc_zeroize(key_mat, sizeof(key_mat));
         dtls->failed = 1;
+        if (getenv("TAILRTC_DEBUG")) fprintf(stderr, "[tailrtc] DTLS: keying material export failed\n");
         return -7;
     }
 
@@ -517,6 +526,9 @@ int tailrtc_dtls_feed_packet(tailrtc_dtls_t *dtls,
 int tailrtc_dtls_read_app_data(tailrtc_dtls_t *dtls, uint8_t *out_buf, size_t out_cap)
 {
     if (!dtls || !dtls->started || !dtls->connected || dtls->failed || !out_buf || out_cap == 0u) {
+        if (getenv("TAILRTC_DEBUG") && dtls)
+            fprintf(stderr, "[tailrtc] DTLS read guard: started=%d connected=%d failed=%d\n",
+                    (int)dtls->started, (int)dtls->connected, (int)dtls->failed);
         return -1;
     }
     int rrc = SSL_read(dtls->ssl, out_buf, (int)out_cap);
@@ -528,12 +540,17 @@ int tailrtc_dtls_read_app_data(tailrtc_dtls_t *dtls, uint8_t *out_buf, size_t ou
         return 0;
     }
     if (err == SSL_ERROR_ZERO_RETURN) {
+        if (getenv("TAILRTC_DEBUG")) fprintf(stderr, "[tailrtc] DTLS close_notify from peer\n");
         dtls->failed = 1;
         dtls->connected = 0;
         return -10;
     }
     dtls->failed = 1;
     dtls->connected = 0;
+    if (getenv("TAILRTC_DEBUG")) {
+        fprintf(stderr, "[tailrtc] DTLS SSL_read failed: rc=%d err=%d\n", rrc, err);
+        ERR_print_errors_fp(stderr);
+    }
     return -11;
 }
 

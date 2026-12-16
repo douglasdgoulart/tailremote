@@ -12,11 +12,22 @@ set(TAILRTC_DTLS_SERVER_ONLY ON CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc" "${CMAKE_CURRENT_BINARY_DIR}/tailrtc")
 
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
-pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
-pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
-find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
+set(TAILREMOTE_BACKEND "x11" CACHE STRING "Display backend: x11 or wayland")
+if(NOT TAILREMOTE_BACKEND STREQUAL "x11")
+  pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+  pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
+  pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+  find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
+endif()
 pkg_check_modules(PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3)
+
+# Display-server backend: "x11" (Linux Mint / Cinnamon / any Xorg session)
+# or "wayland" (upstream Omarchy / Hyprland).
+set(TAILREMOTE_BACKEND "x11" CACHE STRING "Display backend: x11 or wayland")
+set_property(CACHE TAILREMOTE_BACKEND PROPERTY STRINGS x11 wayland)
+if(TAILREMOTE_BACKEND STREQUAL "x11")
+  pkg_check_modules(X11DEPS REQUIRED IMPORTED_TARGET x11 xext xtst xfixes xdamage xrandr)
+endif()
 
 set(TR_WL_GENERATED_HDRS "")
 set(TR_WL_GENERATED_SRCS "")
@@ -42,13 +53,15 @@ function(tr_add_wayland_protocol XML_PATH NAME)
   set(TR_WL_GENERATED_SRCS "${TR_WL_GENERATED_SRCS}" PARENT_SCOPE)
 endfunction()
 
-tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-screencopy-unstable-v1.xml" "wlr-screencopy-unstable-v1")
-tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/unstable/linux-dmabuf/linux-dmabuf-unstable-v1.xml" "linux-dmabuf-unstable-v1")
-tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-virtual-pointer-unstable-v1.xml" "wlr-virtual-pointer-unstable-v1")
-tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-layer-shell-unstable-v1.xml" "wlr-layer-shell-unstable-v1")
-tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/virtual-keyboard-unstable-v1.xml" "virtual-keyboard-unstable-v1")
-tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml" "idle-inhibit-unstable-v1")
-tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml" "xdg-shell")
+if(NOT TAILREMOTE_BACKEND STREQUAL "x11")
+  tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-screencopy-unstable-v1.xml" "wlr-screencopy-unstable-v1")
+  tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/unstable/linux-dmabuf/linux-dmabuf-unstable-v1.xml" "linux-dmabuf-unstable-v1")
+  tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-virtual-pointer-unstable-v1.xml" "wlr-virtual-pointer-unstable-v1")
+  tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-layer-shell-unstable-v1.xml" "wlr-layer-shell-unstable-v1")
+  tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/virtual-keyboard-unstable-v1.xml" "virtual-keyboard-unstable-v1")
+  tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml" "idle-inhibit-unstable-v1")
+  tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml" "xdg-shell")
+endif()
 
 set(TR_SHARED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../shared")
 
@@ -93,6 +106,40 @@ set(TR_WOL_SOURCES
   src/wol/tr_wol_relay.c
 )
 
+if(TAILREMOTE_BACKEND STREQUAL "x11")
+  set(TR_BACKEND_CAPTURE_SOURCES
+    src/x11/tr_x11_env.c
+    src/x11/tr_capture_x11.c
+  )
+  set(TR_BACKEND_PANEL_SOURCES src/panel/tr_panel_x11.c)
+  set(TR_BACKEND_INPUT_SOURCES
+    src/x11/tr_input_x11.c
+    src/x11/tr_clipboard_x11.c
+    src/x11/tr_drop_target_x11.c
+  )
+else()
+  set(TR_BACKEND_PANEL_SOURCES
+    src/panel/tr_panel_events.c
+    src/panel/tr_panel_wayland.c
+  )
+  set(TR_BACKEND_CAPTURE_SOURCES
+    src/capture/tr_capture_hypr.c
+    src/capture/tr_capture_displays.c
+    src/capture/tr_capture_wayland.c
+  )
+  set(TR_BACKEND_INPUT_SOURCES
+  src/tr_input_wayland.c
+  src/tr_input_keyboard.c
+  src/input/tr_input_xkb.c
+  src/input/tr_input_hypr.c
+  src/tr_clipboard_wayland.c
+  src/tr_wayland_dnd.c
+  src/tr_wayland_dnd_protocol.c
+  src/tr_drop_target_hypr.c
+  src/tr_drop_target_geometry.c
+  )
+endif()
+
 set(TR_LINUX_SOURCES
   src/tr_json.c
   src/tr_proc.c
@@ -109,9 +156,7 @@ set(TR_LINUX_SOURCES
   src/host/tr_host_sessions.c
   src/host/tr_host_transfer.c
   src/host/tr_update.c
-  src/capture/tr_capture_hypr.c
-  src/capture/tr_capture_displays.c
-  src/capture/tr_capture_wayland.c
+  ${TR_BACKEND_CAPTURE_SOURCES}
   src/encoder/tr_encoder_nvenc.c
   src/encoder/tr_encoder_nvenc_probe.c
   src/encoder/tr_encoder_vaapi.c
@@ -120,15 +165,8 @@ set(TR_LINUX_SOURCES
   src/encoder/tr_vaapi_bitstream.c
   src/encoder/tr_vaapi_buffers.c
   src/encoder/tr_encoder.c
-  src/tr_input_wayland.c
-  src/tr_input_keyboard.c
-  src/input/tr_input_xkb.c
-  src/input/tr_input_hypr.c
-  src/tr_clipboard_wayland.c
-  src/tr_wayland_dnd.c
-  src/tr_wayland_dnd_protocol.c
-  src/tr_drop_target_hypr.c
-  src/tr_drop_target_geometry.c
+  src/input/tr_dom_keycode.c
+  ${TR_BACKEND_INPUT_SOURCES}
   src/tr_audio_pipewire.c
   src/tr_omarchy.c
   src/panel/tr_panel_state.c
@@ -140,8 +178,8 @@ set(TR_LINUX_SOURCES
   src/panel/tr_panel_actions.c
   src/panel/tr_panel_browser.c
   src/panel/tr_panel_peer_actions.c
-  src/panel/tr_panel_events.c
-  src/panel/tr_panel_wayland.c
+  src/panel/tr_panel_tick.c
+  ${TR_BACKEND_PANEL_SOURCES}
   "${TR_SHARED_DIR}/MiniQr.c"
   src/main.c
   ${TR_WL_GENERATED_SRCS}
@@ -175,11 +213,17 @@ target_link_options(tailremote PRIVATE
   $<$<CONFIG:Release>:-Wl,--gc-sections -Wl,--as-needed -Wl,--build-id=none>
   $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
 )
+if(TAILREMOTE_BACKEND STREQUAL "x11")
+  target_compile_definitions(tailremote PRIVATE TAILREMOTE_BACKEND_X11=1)
+  target_link_libraries(tailremote PRIVATE PkgConfig::X11DEPS)
+else()
+  target_link_libraries(tailremote PRIVATE PkgConfig::WAYLAND_CLIENT)
+endif()
+
 target_link_libraries(tailremote PRIVATE
   tailrtc
   tailopus
   tailhttp
-  PkgConfig::WAYLAND_CLIENT
   dl
   pthread
   m
@@ -191,6 +235,54 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+  if(TAILREMOTE_BACKEND STREQUAL "x11")
+    set(TR_X11_TEST_SOURCES
+      src/input/tr_dom_keycode.c
+      src/x11/tr_x11_env.c
+      src/x11/tr_capture_x11.c
+      src/x11/tr_input_x11.c
+      src/x11/tr_clipboard_x11.c
+      src/x11/tr_drop_target_x11.c
+      src/tr_omarchy.c
+      src/tr_proc.c
+      src/tr_settings.c
+      src/tr_json.c
+    )
+    foreach(_t test_x11_units test_x11_e2e)
+      add_executable(${_t} tests/${_t}.c ${TR_X11_TEST_SOURCES})
+      target_include_directories(${_t} PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+      )
+      target_compile_definitions(${_t} PRIVATE _GNU_SOURCE TAILREMOTE_BACKEND_X11=1)
+      target_compile_options(${_t} PRIVATE -Wall -Wextra -Werror
+        $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>)
+      target_link_libraries(${_t} PRIVATE PkgConfig::X11DEPS pthread m)
+    endforeach()
+    add_executable(x11_window_probe tests/x11_window_probe.c)
+    target_link_libraries(x11_window_probe PRIVATE PkgConfig::X11DEPS)
+    add_test(NAME test_x11_panel
+      COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_x11_e2e.sh"
+              "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_panel_x11.sh"
+              $<TARGET_FILE:tailremote> $<TARGET_FILE:x11_window_probe>)
+    set_tests_properties(test_x11_panel PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
+    add_executable(x11_key_recorder tests/x11_key_recorder.c)
+    target_link_libraries(x11_key_recorder PRIVATE PkgConfig::X11DEPS)
+    add_executable(x11_animator tests/x11_animator.c)
+    target_link_libraries(x11_animator PRIVATE PkgConfig::X11DEPS)
+    add_test(NAME test_x11_units COMMAND test_x11_units)
+    add_test(NAME test_x11_host_smoke
+      COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_x11_e2e.sh"
+              "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_host_smoke.sh"
+              $<TARGET_FILE:tailremote> "${CMAKE_CURRENT_SOURCE_DIR}/../web"
+              $<TARGET_FILE:x11_animator>)
+    set_tests_properties(test_x11_host_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240
+      ENVIRONMENT "TR_XVFB_SCREEN=800x450x24")
+    add_test(NAME test_x11_e2e
+      COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_x11_e2e.sh" $<TARGET_FILE:test_x11_e2e>)
+    set_tests_properties(test_x11_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+  endif()
+
   add_executable(test_transfer_pacer tests/test_transfer_pacer.c)
   add_test(NAME test_transfer_pacer COMMAND test_transfer_pacer)
 

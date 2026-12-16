@@ -54,7 +54,14 @@ typedef struct srtp_rtcp_ssrc_s {
 
 #if defined(TAILRTC_CRYPTO_OPENSSL)
 typedef EVP_CIPHER_CTX *srtp_aes_ctx_t;
-typedef EVP_MAC_CTX *srtp_hmac_ctx_t;
+/* The key is kept next to the context and passed to every EVP_MAC_init():
+ * re-initialising HMAC with a NULL key does not restore the key on
+ * OpenSSL 3.0.0-3.0.2 (Ubuntu 22.04 / Linux Mint 21), which made every SRTP
+ * tag wrong there. */
+typedef struct {
+    EVP_MAC_CTX *ctx;
+    uint8_t key[SRTP_AUTH_KEY_LEN];
+} srtp_hmac_ctx_t;
 #else
 typedef mbedtls_aes_context srtp_aes_ctx_t;
 typedef mbedtls_md_context_t srtp_hmac_ctx_t;
@@ -220,11 +227,11 @@ static int srtp_compute_rtp_tag(srtp_hmac_ctx_t *hmac,
 
 #if defined(TAILRTC_CRYPTO_OPENSSL)
     size_t digest_len = 0u;
-    int ok = (*hmac != NULL) &&
-             EVP_MAC_init(*hmac, NULL, 0u, NULL) == 1 &&
-             EVP_MAC_update(*hmac, pkt, auth_len) == 1 &&
-             EVP_MAC_update(*hmac, roc_be, sizeof(roc_be)) == 1 &&
-             EVP_MAC_final(*hmac, digest, &digest_len, sizeof(digest)) == 1 &&
+    int ok = (hmac->ctx != NULL) &&
+             EVP_MAC_init(hmac->ctx, hmac->key, sizeof(hmac->key), NULL) == 1 &&
+             EVP_MAC_update(hmac->ctx, pkt, auth_len) == 1 &&
+             EVP_MAC_update(hmac->ctx, roc_be, sizeof(roc_be)) == 1 &&
+             EVP_MAC_final(hmac->ctx, digest, &digest_len, sizeof(digest)) == 1 &&
              digest_len == sizeof(digest);
     if (ok) {
         memcpy(tag_out, digest, SRTP_AUTH_TAG_LEN);
@@ -258,10 +265,10 @@ static int srtp_compute_rtcp_tag(srtp_hmac_ctx_t *hmac,
     uint8_t digest[20];
 #if defined(TAILRTC_CRYPTO_OPENSSL)
     size_t digest_len = 0u;
-    int ok = (*hmac != NULL) &&
-             EVP_MAC_init(*hmac, NULL, 0u, NULL) == 1 &&
-             EVP_MAC_update(*hmac, pkt, auth_len) == 1 &&
-             EVP_MAC_final(*hmac, digest, &digest_len, sizeof(digest)) == 1 &&
+    int ok = (hmac->ctx != NULL) &&
+             EVP_MAC_init(hmac->ctx, hmac->key, sizeof(hmac->key), NULL) == 1 &&
+             EVP_MAC_update(hmac->ctx, pkt, auth_len) == 1 &&
+             EVP_MAC_final(hmac->ctx, digest, &digest_len, sizeof(digest)) == 1 &&
              digest_len == sizeof(digest);
     if (ok) {
         memcpy(tag_out, digest, SRTP_AUTH_TAG_LEN);
@@ -414,8 +421,8 @@ static void srtp_dir_init_empty(srtp_dir_ctx_t *dir)
 #if defined(TAILRTC_CRYPTO_OPENSSL)
     dir->rtp_aes = NULL;
     dir->rtcp_aes = NULL;
-    dir->rtp_hmac = NULL;
-    dir->rtcp_hmac = NULL;
+    dir->rtp_hmac.ctx = NULL;
+    dir->rtcp_hmac.ctx = NULL;
     dir->hmac_alg = NULL;
 #else
     mbedtls_aes_init(&dir->rtp_aes);
@@ -430,8 +437,10 @@ static void srtp_dir_free(srtp_dir_ctx_t *dir)
 #if defined(TAILRTC_CRYPTO_OPENSSL)
     EVP_CIPHER_CTX_free(dir->rtp_aes);
     EVP_CIPHER_CTX_free(dir->rtcp_aes);
-    EVP_MAC_CTX_free(dir->rtp_hmac);
-    EVP_MAC_CTX_free(dir->rtcp_hmac);
+    EVP_MAC_CTX_free(dir->rtp_hmac.ctx);
+    EVP_MAC_CTX_free(dir->rtcp_hmac.ctx);
+    tailrtc_zeroize(dir->rtp_hmac.key, sizeof(dir->rtp_hmac.key));
+    tailrtc_zeroize(dir->rtcp_hmac.key, sizeof(dir->rtcp_hmac.key));
     EVP_MAC_free(dir->hmac_alg);
 #else
     mbedtls_aes_free(&dir->rtp_aes);
@@ -492,16 +501,18 @@ static int srtp_dir_setup(srtp_dir_ctx_t *dir, const uint8_t master_key_salt[30]
         if (!dir->hmac_alg) {
             break;
         }
-        dir->rtp_hmac = EVP_MAC_CTX_new(dir->hmac_alg);
-        dir->rtcp_hmac = EVP_MAC_CTX_new(dir->hmac_alg);
-        if (!dir->rtp_hmac || !dir->rtcp_hmac) {
+        dir->rtp_hmac.ctx = EVP_MAC_CTX_new(dir->hmac_alg);
+        dir->rtcp_hmac.ctx = EVP_MAC_CTX_new(dir->hmac_alg);
+        if (!dir->rtp_hmac.ctx || !dir->rtcp_hmac.ctx) {
             break;
         }
         OSSL_PARAM params[2];
         params[0] = OSSL_PARAM_construct_utf8_string(OSSL_MAC_PARAM_DIGEST, (char *)"SHA1", 0u);
         params[1] = OSSL_PARAM_construct_end();
-        if (EVP_MAC_init(dir->rtp_hmac, rtp_auth_key, sizeof(rtp_auth_key), params) != 1 ||
-            EVP_MAC_init(dir->rtcp_hmac, rtcp_auth_key, sizeof(rtcp_auth_key), params) != 1) {
+        memcpy(dir->rtp_hmac.key, rtp_auth_key, sizeof(dir->rtp_hmac.key));
+        memcpy(dir->rtcp_hmac.key, rtcp_auth_key, sizeof(dir->rtcp_hmac.key));
+        if (EVP_MAC_init(dir->rtp_hmac.ctx, rtp_auth_key, sizeof(rtp_auth_key), params) != 1 ||
+            EVP_MAC_init(dir->rtcp_hmac.ctx, rtcp_auth_key, sizeof(rtcp_auth_key), params) != 1) {
             break;
         }
 #else

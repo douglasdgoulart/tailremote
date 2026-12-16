@@ -140,6 +140,69 @@ test('softKeyboard composition defers text until compositionend and cancels clea
   assert.equal(softKeyboard.value, '\u200b');
 });
 
+test('softKeyboard Latin composition streams as typed and applies autocorrect as a diff', async () => {
+  const skListeners = new Map();
+  const softKeyboard = {
+    value: '\u200b',
+    selectionStart: 1,
+    selectionEnd: 1,
+    addEventListener(type, fn) {
+      if (!skListeners.has(type)) skListeners.set(type, new Set());
+      skListeners.get(type).add(fn);
+    },
+    setSelectionRange(start, end) {
+      this.selectionStart = start;
+      this.selectionEnd = end;
+    },
+    focus() {},
+    blur() {},
+  };
+  const emitSK = (type, event = {}) => {
+    for (const fn of skListeners.get(type) ?? []) fn(event);
+  };
+  const { sent } = createStageHarness({ softKeyboard });
+  const typed = () => {
+    // Replay what the host would type: text appends, Backspace deletes.
+    let out = '';
+    for (const m of sent) {
+      if (m.type === 'text') out += m.text;
+      else if (m.type === 'key' && m.code === 'Backspace' && m.action === 'down') out = [...out].slice(0, -1).join('');
+    }
+    return out;
+  };
+  const compose = (v) => {
+    softKeyboard.value = '\u200b' + v;
+    emitSK('input', { isComposing: true, inputType: 'insertCompositionText' });
+  };
+
+  emitSK('compositionstart');
+  compose('o');
+  assert.equal(typed(), 'o', 'first letter is sent immediately, not at word end');
+  compose('ol');
+  compose('ola');
+  assert.equal(typed(), 'ola');
+  compose('olá'); // autocorrect adds the accent: one Backspace + "á"
+  assert.equal(typed(), 'olá');
+  softKeyboard.value = '\u200bolá';
+  emitSK('compositionend');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(typed(), 'olá', 'commit must not send the word a second time');
+  assert.equal(softKeyboard.value, '\u200b');
+
+  emitSK('compositionstart');
+  compose('a');
+  compose('ac');
+  compose('aca');
+  compose('acao');
+  compose('ação'); // suggestion picked: rewrite only the differing tail
+  softKeyboard.value = '\u200bação';
+  emitSK('compositionend');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(typed(), 'oláação');
+  const textMsgs = sent.filter((m) => m.type === 'text').map((m) => m.text).join('');
+  assert.ok(!textMsgs.includes('olá olá'), 'no duplicated words');
+});
+
 test('trackpadGain scales smoothly by frame width while preserving micro-move precision', () => {
   // Portrait phone (<= 450px): always 1.0 regardless of swipe speed
   assert.equal(trackpadGain(390, 0), 1);
