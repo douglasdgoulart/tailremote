@@ -8,13 +8,13 @@ trap 'chmod -R a+rwX /out 2>/dev/null || true' EXIT
 echo "== distro: ${PRETTY_NAME}"
 status=0
 cmake -S /src/linux -B /tmp/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
-      -DTAILREMOTE_BACKEND=x11 >/out/configure.log 2>&1 || { echo "configure FAILED"; tail -30 /out/configure.log; echo FAIL configure > /out/result; exit 1; }
+      -DTAILREMOTE_BACKEND=x11 -DTAILREMOTE_VERSION="${TAILREMOTE_VERSION:-2.2.0}" >/out/configure.log 2>&1 || { echo "configure FAILED"; tail -30 /out/configure.log; echo FAIL configure > /out/result; exit 1; }
 cmake --build /tmp/build -j"$(nproc)" >/out/build.log 2>&1 || { echo "build FAILED"; grep -E "error|Error" /out/build.log | head -30; echo FAIL build > /out/result; exit 1; }
 echo "build OK"
 (cd /tmp/build && ctest --output-on-failure >/out/ctest.log 2>&1) || status=1
 grep -E "tests passed|Failed|Skipped|\*\*\*" /out/ctest.log
 # Keep the WebRTC smoke table in the log even when it passes.
-(cd /tmp/build && ctest -V -R test_x11_host_smoke 2>&1 | grep -E "^[0-9]+: ([0-9]\. |OVERALL|.*SKIPPED|status OK)" | sed 's/^[0-9]*: /  smoke: /' | tee /out/smoke.txt)
+(cd /tmp/build && ctest -V -R test_x11_host_smoke 2>&1 | grep -E "^[0-9]+: ([0-9]\. |OVERALL|.*SKIPPED|status OK|typed on host|installability errors|direct |soft keyboard)" | sed 's/^[0-9]*: /  smoke: /' | tee /out/smoke.txt)
 # Upstream Wayland backend must keep compiling too.
 if cmake -S /src/linux -B /tmp/build-wl -DCMAKE_BUILD_TYPE=Release -DTAILREMOTE_BACKEND=wayland >/out/wayland.log 2>&1 \
    && cmake --build /tmp/build-wl -j"$(nproc)" --target tailremote >>/out/wayland.log 2>&1; then
