@@ -3,9 +3,10 @@
 # Linux Mint, LMDE, Ubuntu, Debian). Library dependencies are computed by
 # dpkg-shlibdeps for the distro it runs on, so build it inside that distro
 # (testenv/ does this per container).
-# Usage: build-deb.sh <cmake-build-dir> <out-dir> [version]
+# Usage: build-deb.sh <cmake-build-dir> <out-dir> [version] [revision]
 set -euo pipefail
 BUILD=$(realpath "$1"); OUT=$(realpath -m "$2"); PKG_VERSION=${3:-2.2.0}  # not VERSION: /etc/os-release below defines it
+PKG_REVISION=${4:-${TAILREMOTE_DEB_REVISION:-2}}
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 . /etc/os-release
 DISTTAG=$(echo "${ID}${VERSION_ID:-}" | tr -cd 'a-z0-9.')
@@ -39,7 +40,7 @@ mkdir -p "$PKG/DEBIAN"
 SIZE=$(du -sk "$PKG/usr" | cut -f1)
 cat >"$PKG/DEBIAN/control" <<CTRL
 Package: tailremote
-Version: ${PKG_VERSION}~x11-1~${DISTTAG}
+Version: ${PKG_VERSION}~x11-${PKG_REVISION}~${DISTTAG}
 Architecture: ${ARCH}
 Maintainer: TailRemote X11 port <noreply@localhost>
 Installed-Size: ${SIZE}
@@ -66,7 +67,7 @@ fi
 POST
 chmod 755 "$PKG/DEBIAN/postinst"
 mkdir -p "$OUT"
-DEB="$OUT/tailremote_${PKG_VERSION}~x11-1~${DISTTAG}_${ARCH}.deb"
+DEB="$OUT/tailremote_${PKG_VERSION}~x11-${PKG_REVISION}~${DISTTAG}_${ARCH}.deb"
 dpkg-deb --root-owner-group --build "$PKG" "$DEB" >/dev/null
 rm -rf "$STAGE"
 echo "$DEB"
