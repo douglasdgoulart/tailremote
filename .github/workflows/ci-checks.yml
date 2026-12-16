@@ -193,7 +193,8 @@ jobs:
 
       - name: Build and test Linux host
         run: |
-          cmake -S linux -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+          # Arch / Omarchy is the Wayland target; X11 is covered by x11-distros.yml.
+          cmake -S linux -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAILREMOTE_BACKEND=wayland
           cmake --build build-linux --parallel
           ctest --test-dir build-linux --output-on-failure
 
@@ -203,7 +204,7 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: |
           cmake -S linux -B build-linux-asan -G Ninja \
-            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_BUILD_TYPE=Debug -DTAILREMOTE_BACKEND=wayland \
             -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
           cmake --build build-linux-asan --parallel --target \
